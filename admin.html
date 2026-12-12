@@ -639,23 +639,6 @@ Customer Transfer Status
 <option value="stopped">Stop Transfers</option>
 </select>
 
-<div style="margin-top:16px;padding:12px;border:1px solid #e5eaf0;border-radius:10px">
-  <strong style="display:block;margin-bottom:6px">Monthly transfer usage</strong>
-  <div id="editMonthlyTransferUsage" aria-live="polite">Not available yet</div>
-  <small style="display:block;margin-top:5px;color:#687386">Usage will appear when the server supplies the monthly transfer records.</small>
-</div>
-
-<label for="editTransferDuration" style="display:block;margin-top:16px">Access duration</label>
-<select id="editTransferDuration">
-  <option value="permanent">Until manually changed</option>
-  <option value="7">7 days</option>
-  <option value="30">30 days</option>
-  <option value="90">90 days</option>
-</select>
-
-<label for="editTransferReason" style="display:block;margin-top:14px">Reason for this access change</label>
-<textarea id="editTransferReason" rows="3" maxlength="500" placeholder="Enter the reason for allowing or stopping transfers" style="width:100%;box-sizing:border-box"></textarea>
-
 <br><br>
 
 <button id="saveTransferAccessButton"
@@ -667,6 +650,29 @@ Save Transfer Status
 </div>
 </div>
 
+<div id="transferRulesModal" class="modal">
+  <div class="modal-box" style="max-width:560px">
+    <div class="modal-head">
+      <h2>Monthly Transfer Rules</h2>
+      <button id="closeTransferRulesButton" class="close" type="button">×</button>
+    </div>
+    <p id="transferRulesCustomerName">Customer</p>
+    <small id="transferRulesCustomerEmail">—</small>
+    <label for="monthlyTransferLimit">Maximum transfers per month</label>
+    <input id="monthlyTransferLimit" type="number" min="1" step="1" value="1" inputmode="numeric">
+    <label for="transferRuleDuration">Rule duration</label>
+    <select id="transferRuleDuration">
+      <option value="7">7 days</option>
+      <option value="30" selected>30 days</option>
+      <option value="90">90 days</option>
+      <option value="0">Until manually changed</option>
+    </select>
+    <label for="transferRuleReason">Reason for this rule</label>
+    <textarea id="transferRuleReason" rows="3" maxlength="500" placeholder="Enter the reason for applying this transfer rule"></textarea>
+    <p class="muted" style="font-size:12px">The monthly limit and expiry take effect only after the server-side rules are connected.</p>
+    <button id="saveTransferRulesButton" class="primary" type="button">Save Transfer Rules</button>
+  </div>
+</div>
 
 <div id="accountModal" class="modal">
 <div class="modal-box" style="max-width:760px">
@@ -841,6 +847,7 @@ let token =
   localStorage.getItem(ADMIN_TOKEN_KEY) || null;
 
 let selectedCustomer = null;
+let selectedTransferRulesCustomer = null;
 let selectedTicket = null;
 let selectedAccountCustomer = null;
 
@@ -1635,6 +1642,23 @@ async function loadCustomers(){
                   }
 
                   ${
+                    customerId
+                    ?
+                    `
+                    <button
+                      class="secondary"
+                      type="button"
+                      data-action="transfer-rules"
+                      data-customer-id="${escapeHtml(customerId)}"
+                    >
+                      Transfer Rules
+                    </button>
+                    `
+                    :
+                    ""
+                  }
+
+                  ${
                     status !== "active"
                     ?
                     `
@@ -1722,6 +1746,12 @@ async function loadCustomers(){
       });
 
     body
+      .querySelectorAll('[data-action="transfer-rules"]')
+      .forEach(button=>{
+        button.addEventListener("click",()=>openTransferRulesById(button.dataset.customerId));
+      });
+
+    body
       .querySelectorAll(
         '[data-action="status"]'
       )
@@ -1798,23 +1828,6 @@ function openEditCustomerById(id){
       ? "allowed"
       : "stopped";
 
-  const monthlyCount =
-    customer?.monthly_transfer_count ??
-    customer?.monthlyTransferCount ??
-    customer?.transfers_this_month ??
-    customer?.transfersThisMonth;
-  const monthlyLimit =
-    customer?.monthly_transfer_limit ??
-    customer?.monthlyTransferLimit ??
-    customer?.transfer_limit_monthly ??
-    customer?.transferLimitMonthly;
-  $("editMonthlyTransferUsage").textContent =
-    Number.isFinite(Number(monthlyCount)) && monthlyCount !== null && monthlyCount !== ""
-      ? `${Number(monthlyCount)} transfer(s)${Number.isFinite(Number(monthlyLimit)) && monthlyLimit !== null && monthlyLimit !== "" ? ` of ${Number(monthlyLimit)} allowed this month` : " recorded this month"}`
-      : "Not available yet";
-  $("editTransferDuration").value = "permanent";
-  $("editTransferReason").value = "";
-
   $("editCustomerModal").classList.add("show");
 }
 
@@ -1838,14 +1851,6 @@ async function saveCustomerTransferAccess(){
 
   const enabled =
     $("editTransferAccess").value === "allowed";
-  const duration = $("editTransferDuration").value;
-  const reason = $("editTransferReason").value.trim();
-
-  if(!reason){
-    alert("Enter a reason for this access change.");
-    $("editTransferReason").focus();
-    return;
-  }
 
   const customerName =
     selectedCustomer?.full_name ||
@@ -1878,10 +1883,7 @@ async function saveCustomerTransferAccess(){
           customerId,
           customer_id: customerId,
           userId: customerId,
-          user_id: customerId,
-          duration: duration === "permanent" ? null : Number(duration),
-          duration_days: duration === "permanent" ? null : Number(duration),
-          reason
+          user_id: customerId
         })
       }
     );
@@ -1910,6 +1912,51 @@ async function saveCustomerTransferAccess(){
   }
 }
 
+
+/* =====================================================
+   MONTHLY TRANSFER RULES (separate admin action)
+===================================================== */
+function openTransferRulesById(id){
+  const target=String(id??"").trim();
+  const customer=(window.__adminCustomers||[]).find(item=>getCustomerIdentifiers(item).some(value=>String(value).trim()===target));
+  if(!customer){alert("Customer information could not be found. Refresh customers and try again.");return;}
+  selectedTransferRulesCustomer=customer;
+  $("transferRulesCustomerName").textContent=customer?.full_name||customer?.fullName||customer?.name||"Customer";
+  $("transferRulesCustomerEmail").textContent=customer?.email||customer?.phone||"—";
+  $("monthlyTransferLimit").value=String(customer?.monthly_transfer_limit??1);
+  $("transferRuleDuration").value="30";
+  $("transferRuleReason").value="";
+  $("transferRulesModal").classList.add("show");
+}
+function closeTransferRulesModal(){
+  $("transferRulesModal").classList.remove("show");
+  selectedTransferRulesCustomer=null;
+}
+async function saveTransferRules(){
+  if(!selectedTransferRulesCustomer){alert("Select a customer first.");return;}
+  const customerId=getCustomerId(selectedTransferRulesCustomer);
+  const limit=Number($("monthlyTransferLimit").value);
+  const durationDays=Number($("transferRuleDuration").value);
+  const reason=$("transferRuleReason").value.trim();
+  if(!customerId){alert("Customer information is missing.");return;}
+  if(!Number.isInteger(limit)||limit<1){alert("Enter a valid monthly transfer limit.");return;}
+  if(!reason){alert("Please enter the reason for this rule.");return;}
+  const button=$("saveTransferRulesButton");
+  button.disabled=true;button.textContent="Saving...";
+  try{
+    await api("/api/admin/customers/"+encodeURIComponent(customerId)+"/transfer-rules",{
+      method:"PATCH",
+      body:JSON.stringify({monthly_transfer_limit:limit,duration_days:durationDays,reason})
+    });
+    closeTransferRulesModal();
+    alert("Transfer rules saved.");
+    await Promise.allSettled([loadCustomers(),loadDashboard()]);
+  }catch(error){
+    alert(error?.message||"Transfer Rules are not connected to the server yet. The server endpoint must be added before these settings can be saved.");
+  }finally{
+    button.disabled=false;button.textContent="Save Transfer Rules";
+  }
+}
 
 /* =====================================================
    MANAGE CUSTOMER ACCOUNT
@@ -3257,6 +3304,9 @@ function initializeAdmin(){
       saveCustomerTransferAccess
     );
 
+  $("closeTransferRulesButton").addEventListener("click",closeTransferRulesModal);
+  $("saveTransferRulesButton").addEventListener("click",saveTransferRules);
+
   $("closeCreditButton")
     .addEventListener(
       "click",
@@ -3325,6 +3375,10 @@ function initializeAdmin(){
         $("editCustomerModal")
       ){
         closeEditCustomerModal();
+      }
+
+      if(event.target === $("transferRulesModal")){
+        closeTransferRulesModal();
       }
 
       if(
